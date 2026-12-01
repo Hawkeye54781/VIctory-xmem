@@ -287,7 +287,10 @@ struct Files {
 
 impl Files {
     fn new(first: std::fs::File) -> Files {
-        let workers = std::thread::available_parallelism().map_or(4, |n| n.get());
+        // Half the CPU's logical threads, at most 8: the streaming workers
+        // share the cores with the frame thread and the translating pools.
+        let workers = std::thread::available_parallelism()
+            .map_or(4, |n| (n.get() / 2).clamp(2, 8));
         Files {
             first,
             others: (0..workers).map(|_| OnceLock::new()).collect(),

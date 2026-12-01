@@ -41,6 +41,18 @@ use windows::Win32::Graphics::Direct3D12::D3D12_VIEWPORT;
 const CHUNK: usize = 1024;
 const THREADS: usize = 10;
 
+/// How many translating threads to start: half the CPU's logical threads
+/// (6 on a 12-thread Ryzen 5), the constant on bigger machines, at least 4.
+/// The title's own threads and the streaming pool share those cores; a pool
+/// of ten on six cores cost the fork its smoothness without moving its
+/// throughput, whose limit is the frame thread.
+fn thread_count() -> usize {
+    std::thread::available_parallelism()
+        .map_or(THREADS, |n| n.get().clamp(4, THREADS * 2) / 2)
+        .max(4)
+        .min(THREADS)
+}
+
 /// Whether list calls are only written down.
 pub(crate) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -315,7 +327,7 @@ fn back_list(kind: u32) -> This {
 }
 
 fn start() {
-    let threads = std::thread::available_parallelism().map_or(THREADS, |n| n.get().min(THREADS));
+    let threads = thread_count();
     let priority: Option<i32> = Some(-1);
     for i in 0..threads {
         let worker = move || {

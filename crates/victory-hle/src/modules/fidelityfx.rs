@@ -298,6 +298,13 @@ fn is_fsr_4_1(name: &str) -> bool {
         .is_some_and(|patch| patch.starts_with(|c: char| c.is_ascii_digit()))
 }
 
+/// RDNA 2 and 3 have no WMMA, so the SDK offers them no FSR 4; its FSR 3.1
+/// upscaler is what they get.
+fn is_fsr_3_1(name: &str) -> bool {
+    name.strip_prefix("3.1.")
+        .is_some_and(|patch| patch.starts_with(|c: char| c.is_ascii_digit()))
+}
+
 /// The SDK supplies the version id to put in the context creation chain.
 fn select_version(query_fn: Call, device: &ID3D12Device) -> Result<(u64, String), String> {
     let mut count = 0u64;
@@ -331,6 +338,7 @@ fn select_version(query_fn: Call, device: &ID3D12Device) -> Result<(u64, String)
         ));
     }
     let mut available = Vec::new();
+    let mut fallback = None;
     for (id, name) in ids.into_iter().zip(names).take(count as usize) {
         if !name.is_null() {
             // SAFETY: NUL-terminated name owned by the SDK.
@@ -340,13 +348,18 @@ fn select_version(query_fn: Call, device: &ID3D12Device) -> Result<(u64, String)
             if is_fsr_4_1(&name) {
                 return Ok((id, name));
             }
+            if fallback.is_none() && is_fsr_3_1(&name) {
+                fallback = Some((id, name.clone()));
+            }
             available.push(name);
         }
     }
-    Err(format!(
-        "no FSR 4.1 provider for this adapter (available: {})",
-        available.join(", ")
-    ))
+    fallback.ok_or_else(|| {
+        format!(
+            "no FSR provider for this adapter (available: {})",
+            available.join(", ")
+        )
+    })
 }
 
 /// Puts the host backend after the title's upscaler description, in place
@@ -442,7 +455,7 @@ extern "C" fn ffxCreateContext(
         .then(|| unsafe { CStr::from_ptr(version.name) }.to_string_lossy());
     if query_code != OK
         || version.id != host.provider_id
-        || !name.as_deref().is_some_and(is_fsr_4_1)
+        || !name.as_deref().is_some_and(|name| is_fsr_4_1(name) || is_fsr_3_1(name))
     {
         tracing::warn!(
             query_code,
@@ -730,6 +743,14 @@ pub(crate) fn module() -> HleModule {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn provider_names_pick_the_best_the_card_gets() {
+        assert!(is_fsr_4_1("4.1.2"));
+        assert!(!is_fsr_4_1("3.1.6"));
+        assert!(is_fsr_3_1("3.1.6"));
+        assert!(!is_fsr_3_1("2.3.4"));
+        assert!(!is_fsr_3_1("3.1"));
+    }
     use super::*;
 
     #[test]

@@ -550,7 +550,13 @@ fn tick(ticks: u64) {
     if !ticks.is_multiple_of(WAVE) {
         return;
     }
-    let mut budget = MOST;
+    // VICTORY_WAVE_MB=<mb>: pages moved per wave, 8 MB without it (128 pages
+    // of 64 KiB). The moves are the card's own bandwidth, cheap next to
+    // reads left in RAM; the room is what caps the end state.
+    let mut budget = std::env::var("VICTORY_WAVE_MB")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .map_or(MOST, |mb| (mb << 20) / K64 as usize);
     let mut plan: Vec<(Vec<(usize, usize, usize)>, bool, usize)> = Vec::new();
     let mut planned = |moves: Vec<Move>, most: usize, card: bool, what: usize, budget: &mut usize| {
         let runs = runs(moves, most.min(*budget));

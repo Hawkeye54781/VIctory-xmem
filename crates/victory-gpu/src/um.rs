@@ -246,6 +246,19 @@ static LIVE_VRAM: AtomicU64 = AtomicU64::new(0);
 const CARD_KEPT_FOR_HOST: u64 = 12 << 30;
 const CARD_FOR_TITLE_AT_LEAST: u64 = 1 << 30;
 
+/// The card's room for title memory. `VICTORY_TITLE_CARD_GB=<gib>` asks for
+/// it outright (the host keeps the rest, at least 1 GiB); without it 12 GiB
+/// stays for the host, tuned on bigger cards than a 16 GiB one has room for.
+fn title_card_room(reached: u64, asked: Option<u64>) -> u64 {
+    match asked {
+        Some(want) if want + CARD_FOR_TITLE_AT_LEAST <= reached => want,
+        Some(want) if want < reached => reached - CARD_FOR_TITLE_AT_LEAST,
+        _ => reached
+            .saturating_sub(CARD_KEPT_FOR_HOST)
+            .max(CARD_FOR_TITLE_AT_LEAST),
+    }
+}
+
 const PAGES: usize = 1 << 21;
 static COVER: [AtomicU64; PAGES / 64] = [const { AtomicU64::new(0) }; PAGES / 64];
 static WANTED: AtomicU64 = AtomicU64::new(0);
@@ -509,9 +522,13 @@ fn card_memory(memory: &MemoryProperties) -> Option<(u32, u64)> {
     }
     Some((
         kind as u32,
-        reached
-            .saturating_sub(CARD_KEPT_FOR_HOST)
-            .max(CARD_FOR_TITLE_AT_LEAST),
+        title_card_room(
+            reached,
+            std::env::var("VICTORY_TITLE_CARD_GB")
+                .ok()
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .map(|gib| gib << 30),
+        ),
     ))
 }
 
@@ -1798,4 +1815,24 @@ pub(crate) fn line() -> Option<String> {
         skipped >> 20,
         read >> 20
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::title_card_room;
+
+    const G: u64 = 1 << 30;
+
+    #[test]
+    fn title_card_room_as_asked() {
+        // The old constant, on a 16 GiB card: 4 GiB.
+        assert_eq!(title_card_room(16 * G, None), 4 * G);
+        // Asked for: 10 GiB, the host keeps the rest.
+        assert_eq!(title_card_room(16 * G, Some(10 * G)), 10 * G);
+        // Asked for more than the BAR less 1 GiB: capped.
+        assert_eq!(title_card_room(16 * G, Some(20 * G)), 15 * G);
+        // A small BAR: the floor of 1 GiB stands.
+        assert_eq!(title_card_room(3 * G, None), 1 * G);
+        assert_eq!(title_card_room(3 * G, Some(10 * G)), 2 * G);
+    }
 }
